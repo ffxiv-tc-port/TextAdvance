@@ -25,35 +25,16 @@ namespace TextAdvance.Executors
         {
             var addon = (AtkUnitBase*)args.Addon.Address;
 
-            // 🔴 NodeList[7] 是裸解參考:PostSetup 當下版面不一定已經建好,NodeList 可能是 null
-            // 或不足 8 格,取到的節點也可能是 null。讀空指標會丟出 AccessViolationException,
-            // 那是 corrupted-state exception,try/catch 與任何例外隔離都攔不到,只能事前擋。
-            // 讀不出來就這次不挑獎勵(維持原本「不動作」的安全方向),並留一行使用者回報得到的紀錄。
-            if (addon->UldManager.NodeList == null || addon->UldManager.NodeListCount <= 7)
-            {
-                PluginLog.Information("JournalResult: 節點清單尚未建好(NodeListCount 不足),這次不自動挑選獎勵。");
-                return;
-            }
-            var canvasNode = (AtkComponentNode*)addon->UldManager.NodeList[7];
-            if (canvasNode == null)
-            {
-                PluginLog.Information("JournalResult: 獎勵清單節點是空指標,這次不自動挑選獎勵。");
-                return;
-            }
-            var canvas = canvasNode->Component;
+            // 取不到或型別對不上就這次不挑(維持「不動作」的安全方向)；檢查與理由在 Memory.TryGetRewardCanvas。
+            var canvas = Memory.TryGetRewardCanvas(addon, out var why);
             if (canvas == null)
             {
-                PluginLog.Information("JournalResult: 獎勵清單節點還沒有 Component,這次不自動挑選獎勵。");
+                PluginLog.Information($"JournalResult: {why}，這次不自動挑選獎勵。");
                 return;
             }
             PluginLog.Information($"Component: {(nint)canvas:X16}");
             if (IsEnabled)
             {
-                if (!S.Memory.CanPickReward)
-                {
-                    PluginLog.Information("JournalResult: 選取獎勵的函式沒解到(特徵碼對不上),這次不自動挑選獎勵。");
-                    return;
-                }
                 var r = new ReaderJournalResult(addon);
                 if (r.OptionalRewards.Count > 0)
                 {
@@ -73,7 +54,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's gil sack");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (gil)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(addon, index);
                                 return;
                             }
                         }
@@ -82,7 +63,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's highest vendor value");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (highest value)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(addon, index);
                                 return;
                             }
                         }
@@ -91,7 +72,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's coffer");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (coffer)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(addon, index);
                                 return;
                             }
                         }
@@ -100,7 +81,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's current job item");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (equipable)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(addon, index);
                                 return;
                             }
                         }
@@ -109,7 +90,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's high quality gear item");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (HQ gear item)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(addon, index);
                                 return;
                             }
                         }
@@ -117,7 +98,7 @@ namespace TextAdvance.Executors
                     var rand = Random.Next(r.OptionalRewards.Count);
                     PluginLog.Information($"Selecting random reward: {rand} - {r.OptionalRewards[rand].Name}");
                     if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {rand + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[rand].Name} (random)");
-                    S.Memory.PickRewardItemUnsafe((nint)canvas, rand);
+                    S.Memory.PickRewardItemUnsafe(addon, rand);
                     return;
                 }
             }

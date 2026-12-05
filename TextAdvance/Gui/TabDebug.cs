@@ -115,24 +115,20 @@ internal static unsafe class TabDebug
                 && addon->UldManager.NodeList != null && addon->UldManager.NodeListCount > 7
                 && addon->UldManager.NodeList[7] != null)
             {
-                var canvas = addon->UldManager.NodeList[7];
                 var r = new ReaderJournalResult(addon);
                 ImGuiEx.Text($"Rewards: \n{r.OptionalRewards.Select(x => $"ID:{x.ItemID} / Icon:{x.IconID} / Amount:{x.Amount} / Name:{x.Name} ").Print("\n")}");
                 for (var i = 0; i < 5; i++)
                 {
                     if (ImGui.Button($"{i}"))
                     {
-                        S.Memory.PickRewardItemUnsafe((nint)canvas->GetComponent(), i);
+                        S.Memory.PickRewardItemUnsafe(addon, i);
                     }
                 }
                 if (ImGui.Button("Stress test"))
                 {
                     TestTaskManager ??= new();
-                    // 🔴 canvas 是「這一幀」的原生節點指標,而這裡一次排 1000 個任務、每 tick 只跑一個,最後一個要等約 1000 幀才輪到,
-                    //    JournalResult 早就關掉了——對已釋放的節點呼叫 GetComponent() 是攔不到的 AccessViolationException
-                    //    (PickRewardItemUnsafe 的 canvas < 1024 防護只擋得住空值,擋不住「非空但已懸空」)。
-                    //    正解同 ExecRequestFill.TryClickItem:只抄走窗的位址做等值比較,
-                    //    節點在任務真正執行的那一幀重查、重驗、重新取得。
+                    // 🔴 一次排 1000 個任務、每 tick 只跑一個，後面的任務輪到時 JournalResult 早已關掉：
+                    //    只抄窗的位址做等值比較，節點在任務真正執行的那一幀重查（同 ExecRequestFill.TryClickItem）。
                     var expectedAddon = (nint)addon;
                     for (var i = 0; i < 1000; i++)
                     {
@@ -155,7 +151,7 @@ internal static unsafe class TabDebug
     /// <summary>
     /// 壓力測試用的單發。不接受任何「排入那一幀捕獲的原生指標」:
     /// <paramref name="expectedAddon"/> 只做等值比較、永不解參考,窗換成另一扇時代表這批任務已過期。
-    /// 節點與 Component 一律在執行的當下重查重驗,對應 <c>ExecPickReward.OnJournalResultSetup</c> 的判空階梯。
+    /// 節點與 Component 一律在執行的當下由 <c>PickRewardItemUnsafe</c> 重查重驗。
     /// 刻意回傳 void 以維持原本的 <c>Enqueue(Action)</c> 多載語意(每個任務跑一次就出佇列,共 1000 次);
     /// 改成 Func&lt;bool?&gt; 回 false 會讓第一個任務永遠重試,那是行為回退。
     /// </summary>
@@ -163,11 +159,6 @@ internal static unsafe class TabDebug
     {
         if (!TryGetAddonByName<AtkUnitBase>("JournalResult", out var live) || !IsAddonReady(live)) return;
         if ((nint)live != expectedAddon) return;
-        if (live->UldManager.NodeList == null || live->UldManager.NodeListCount <= 7) return;
-        var node = live->UldManager.NodeList[7];
-        if (node == null) return;
-        var component = node->GetComponent();
-        if (component == null) return;
-        S.Memory.PickRewardItemUnsafe((nint)component, index);
+        S.Memory.PickRewardItemUnsafe(live, index);
     }
 }
