@@ -58,6 +58,7 @@ internal static unsafe class ExecBarterStackMerge
     private static bool Faulted;
     private static bool MissingFunctionNotified;
     private static bool LayoutMismatchLogged;
+    private static bool UpFrontMergeNotified;
     private static readonly List<Stack> Scan = [];
     private static readonly Dictionary<(uint ItemId, bool Hq), long> Totals = [];
     private static readonly Dictionary<uint, int> StackMaxCache = [];
@@ -151,6 +152,13 @@ internal static unsafe class ExecBarterStackMerge
         }
         var inv = InventoryManager.Instance();
         if (inv == null) return;
+        // 交易沒扣過、只因為是這家店的所需道具才合併＝開店先合併；動背包的理由使用者看不到，每次遊戲提示一次。
+        if (!UpFrontMergeNotified && !s.Traded.Contains((src.ItemId, src.Hq)))
+        {
+            UpFrontMergeNotified = true;
+            PluginLog.Information($"[TextAdvance] 以物易物開店先合併：道具 {src.ItemId}{(src.Hq ? "HQ" : "")} 是這家店的所需道具，第一次送出合併");
+            ChatPrinter.Green($"[TextAdvance] {"This barter shop asks for ??, so its leftover partial stacks are being merged now that the shop is open (shown once per session; turn off 'Merge leftover stacks after barter trades' to stop this).".Loc(ItemName(src.ItemId) + (src.Hq ? " HQ" : ""))}");
+        }
         PluginLog.Debug($"[TextAdvance] 以物易物殘疊合併送出：道具 {src.ItemId}{(src.Hq ? "HQ" : "")} {(InventoryType)src.Container}#{src.Slot}（{src.Quantity}）→ {(InventoryType)dst.Container}#{dst.Slot}（{dst.Quantity}）");
         // 第 5 個參數必須是 true：false 只改本機、不送伺服器（畫面看起來合併了其實沒有）。
         inv->MoveItemSlot((InventoryType)src.Container, (ushort)src.Slot, (InventoryType)dst.Container, (ushort)dst.Slot, true);
@@ -213,6 +221,7 @@ internal static unsafe class ExecBarterStackMerge
         {
             LayoutMismatchLogged = true;
             PluginLog.Information($"[TextAdvance] 以物易物商店所需道具的版面對不上（道具 {mismatch.ItemId}：商店說持有 {mismatch.Held}、背包算出 {mismatch.Own}；共讀 {entries.Count} 筆），開店時不先合併，只合併交易扣掉的道具");
+            ChatPrinter.Orange($"[TextAdvance] {"Could not read this barter shop's list of required items as expected, so stacks are not merged when the shop opens; only leftover stacks of items spent in trades will be merged.".Loc()}");
         }
         else
         {

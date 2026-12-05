@@ -1,4 +1,5 @@
 ﻿using ECommons.Automation;
+using ECommons.ChatMethods;
 using ECommons.Throttlers;
 using ECommons.UIHelpers.AddonMasterImplementations;
 using FFXIVClientStructs.FFXIV.Client.UI;
@@ -57,6 +58,7 @@ internal static unsafe class ExecConfirmCutsceneSkip
             var texts = new List<string>();
             foreach(var x in entries) texts.Add(x.Text);
             PluginLog.Information($"[TextAdvance] 跳過過場確認框:選項文字都不在 Lang.YesStr 內,退回選第 0 項。實際選項=[{string.Join(" | ", texts)}]");
+            ChatPrinter.Orange($"[TextAdvance] {"Cutscene skip confirmation: none of the options matched 'Yes', so the first option was chosen instead.".Loc()}");
         }
         if(EzThrottler.Throttle("SkipCutsceneConfirm") && AddonPressGuard.TryPressOnce("SelectString", (nint)m.Base, "SkipCutsceneConfirm"))
         {
