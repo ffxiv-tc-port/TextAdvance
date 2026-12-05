@@ -100,6 +100,8 @@ internal static class TabConfig
                 ImGuiComponents.HelpMarker("NQ: Use Normal Quality items first, preserving valuable HQ items.\nHQ: Use High Quality items first.\nAny: Use first available (game default).".Loc());
                 ImGui.Unindent();
             }
+            ImGui.Checkbox("Merge leftover stacks after barter trades".Loc(), ref C.BarterStackMerge);
+            ImGuiComponents.HelpMarker("Works while a barter (item exchange) shop is open, even when TextAdvance itself is disabled. After each trade, leftover partial stacks of the items that were spent are merged, so the next item request can offer a stack that is large enough. Never merges HQ with NQ and never touches collectables. Does nothing while a trade window is open, while another plugin has paused TextAdvance, or while the temporary disable key is held.".Loc());
             ImGui.Checkbox("Automatic ESC press during cutscene (CS)".Loc(), ref C.MainConfig.EnableCutsceneEsc);
             ImGuiComponents.HelpMarker("Automatically presses ESC key during cutscene when cutscene is skippable. Does not skips normally unskippable cutscenes.".Loc());
             ImGui.Checkbox("Automatic cutscene skip confirmation (CC)".Loc(), ref C.MainConfig.EnableCutsceneSkipConfirm);

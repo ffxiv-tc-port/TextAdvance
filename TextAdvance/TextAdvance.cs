@@ -293,6 +293,8 @@ public unsafe class TextAdvance : IDalamudPlugin
             }
             this.InCutscene = Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent]
                 || Svc.Condition[ConditionFlag.WatchingCutscene78];
+            // 不綁主開關；Locked 與按住暫時停用鍵在裡面判。
+            ExecBarterStackMerge.Tick();
             if (!this.Locked)
             {
                 if (!this.IsDisableButtonHeld() || !this.IsEnabled())

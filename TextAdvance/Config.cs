@@ -43,6 +43,8 @@ public class Config : IEzConfig
     public bool QTAFinderEnabledWhenTADisable = false;
     public float AutoInteractMaxRadius = 10f;
     public bool UseSprintPeloton = true;
+    // 不跟區域設定與外部控制走：主開關關著、手動以物易物時也要合併（同 QTAEnabledWhenTADisable 的定位）。
+    public bool BarterStackMerge = true;
 
     public bool GetEnableQuestAccept()
     {
