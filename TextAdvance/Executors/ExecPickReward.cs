@@ -35,6 +35,12 @@ namespace TextAdvance.Executors
             PluginLog.Information($"Component: {(nint)canvas:X16}");
             if (IsEnabled)
             {
+                // IsEnabled 是這一幀 Tick 算的；同一幀稍後才加的鎖要在點下去的當下看到。
+                if (P.Locked)
+                {
+                    PluginLog.Information("JournalResult: 其他插件剛暫停 TextAdvance，這次不自動挑選獎勵。");
+                    return;
+                }
                 var r = new ReaderJournalResult(addon);
                 if (r.OptionalRewards.Count > 0)
                 {

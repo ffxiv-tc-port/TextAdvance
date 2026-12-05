@@ -30,7 +30,8 @@ internal static unsafe class ExecSkipTalk
     private static void Click(AddonEvent type, AddonArgs args)
     {
         var atk = (AtkUnitBase*)args.Addon.Address;
-        if (IsEnabled && atk->IsVisible)
+        // IsEnabled 是這一幀 Tick 算的；同一幀稍後才加的鎖要在點下去的當下看到。
+        if (IsEnabled && !P.Locked && atk->IsVisible)
         {
             // 🔴 Talk 是「按一次翻一頁、窗不消失」的多次互動窗,而這個 Click 每幀(PostUpdate)都會進來:
             //    最後一頁按下去窗開始關閉,關閉中那幾幀 IsVisible 仍真,再送一次滑鼠事件就是攔不到的 AccessViolation。
