@@ -61,8 +61,8 @@ internal static class BarterStackMergeRules
     }
 
     /// <summary>
-    /// 送出一步之後兩格的現況：都沒變＝還沒生效；變成「目的補到 min(上限, 兩疊和)、來源剩差額（0 可以是空格）」＝如預期；
-    /// 其他任何變化（例：遊戲把兩格交換位置）＝不如預期，呼叫端要停手。
+    /// 送出一步之後兩格在本機容器的現況：都沒變＝本機還沒反映；變成「目的補到 min(上限, 兩疊和)、來源剩差額（0 可以是空格）」＝如預期；
+    /// 其他任何變化（例：遊戲把兩格交換位置）＝不如預期，呼叫端要停手。本機在送出當幀就更新，這裡驗不到伺服器是否接受。
     /// </summary>
     public static StepOutcome CheckStep(in Stack srcBefore, in Stack dstBefore, in Stack srcNow, in Stack dstNow, int stackMax)
     {
