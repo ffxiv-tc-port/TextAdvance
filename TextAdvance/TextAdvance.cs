@@ -2,6 +2,7 @@
 using Dalamud.Game.Gui.Toast;
 using ECommons.Automation;
 using ECommons.Automation.LegacyTaskManager;
+using ECommons.ChatMethods;
 using ECommons.Configuration;
 using ECommons.Events;
 using ECommons.EzEventManager;
@@ -339,12 +340,34 @@ public unsafe class TextAdvance : IDalamudPlugin
         }
         catch (NullReferenceException e)
         {
-            PluginLog.Debug(e.Message + "" + e.StackTrace);
-            //Svc.Chat.Print(e.Message + "" + e.StackTrace);
+            // 照上游：NullReferenceException 不上聊天欄（登入、轉區途中常見）。
+            this.ReportTickException(e, toChat: false);
         }
         catch (Exception e)
         {
-            Svc.Chat.Print(e.Message + "" + e.StackTrace);
+            this.ReportTickException(e, toChat: true);
+        }
+    }
+
+    private readonly Dictionary<string, long> TickExceptionLoggedAt = [];
+    private readonly HashSet<string> TickExceptionChatted = [];
+
+    /// <summary>
+    /// Tick 的例外每幀都可能重複：同一處（型別＋擲出的方法）10 秒寫一行 Information，聊天欄每處只提示一次。
+    /// 鍵只含型別與方法名，不含訊息，字典大小以程式碼位置為上限。
+    /// </summary>
+    private void ReportTickException(Exception e, bool toChat)
+    {
+        var key = $"{e.GetType().FullName}@{e.TargetSite?.DeclaringType?.FullName}.{e.TargetSite?.Name}";
+        var now = Environment.TickCount64;
+        if (!this.TickExceptionLoggedAt.TryGetValue(key, out var last) || now - last >= 10_000)
+        {
+            this.TickExceptionLoggedAt[key] = now;
+            PluginLog.Information($"[TextAdvance] Tick 擲例外（同一處 10 秒只記一行）：{e}");
+        }
+        if (toChat && this.TickExceptionChatted.Add(key))
+        {
+            ChatPrinter.Orange($"[TextAdvance] {"An error occurred (??); details were written to the log. This error will not be shown in chat again.".Loc(e.GetType().Name)}");
         }
     }
 
