@@ -29,22 +29,29 @@ public sealed unsafe class EntityOverlay : IDisposable
 
     public void Draw()
     {
-        var navmeshAvail = C.Navmesh && P.NavmeshManager.IsReady();
         if (Utils.ShouldHideUI()) return;
         var qtaEnabled = (C.QTAEnabledWhenTADisable || P.IsEnabled()) && C.GetQTAQuestEnabled();
-        var finderEnabled = (C.QTAFinderEnabledWhenTADisable || P.IsEnabled());
+        // 兩種尋找器都沒勾時下面的分支永遠不會畫，併進開關判斷，什麼都不畫時整個迴圈省掉。
+        var finderEnabled = (C.QTAFinderEnabledWhenTADisable || P.IsEnabled()) && (C.EObjFinder || C.ENpcFinder);
+        if (!qtaEnabled && !finderEnabled) return;
+        var navmeshAvail = C.Navmesh && P.NavmeshManager.IsReady();
         foreach (var x in Svc.Objects)
         {
-            var id = x.Struct()->NamePlateIconId;
-            if (qtaEnabled && (Markers.MSQ.Contains(id) || Markers.ImportantSideProgress.Contains(id) || Markers.SideProgress.Contains(id)))
+            if (qtaEnabled)
             {
-                this.DrawButtonAndPath(x, navmeshAvail);
+                var id = x.Struct()->NamePlateIconId;
+                if (Markers.MSQ.Contains(id) || Markers.ImportantSideProgress.Contains(id) || Markers.SideProgress.Contains(id))
+                {
+                    this.DrawButtonAndPath(x, navmeshAvail);
+                    continue;
+                }
+                if (x.ObjectKind == ObjectKind.EventObj && x.IsTargetable && (Markers.EventObjWhitelist.Contains(x.BaseId) || EventObjNameMatch.IsWhitelisted(x)))
+                {
+                    this.DrawButtonAndPath(x, navmeshAvail);
+                    continue;
+                }
             }
-            else if (qtaEnabled && x.ObjectKind == ObjectKind.EventObj && x.IsTargetable && (Markers.EventObjWhitelist.Contains(x.BaseId) || EventObjNameMatch.IsWhitelisted(x)))
-            {
-                this.DrawButtonAndPath(x, navmeshAvail);
-            }
-            else if (x.IsTargetable && finderEnabled)
+            if (finderEnabled && x.IsTargetable)
             {
                 var display = false;
                 if (x.ObjectKind == ObjectKind.EventObj && C.EObjFinder)

@@ -142,7 +142,7 @@ internal static unsafe class TabDebug
                 }
                 if (ImGui.Button("Stop stress test"))
                 {
-                    TestTaskManager.Abort();
+                    TestTaskManager?.Abort();
                 }
             }
         }
