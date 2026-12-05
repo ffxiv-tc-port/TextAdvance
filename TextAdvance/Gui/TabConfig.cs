@@ -51,7 +51,7 @@ internal static class TabConfig
                 }
             }
             ImGui.Unindent();
-            ImGui.SetNextItemWidth(150f);
+            ImGui.SetNextItemWidth(150f.Scale());
             ImGui.SliderFloat("Auto-interact max radius".Loc(), ref C.AutoInteractMaxRadius, 3f, 10f);
             ImGuiEx.HelpMarker("Lowering this radius may cause issues".Loc(), ImGuiColors.DalamudOrange, FontAwesomeIcon.ExclamationTriangle.ToIconString());
         })
@@ -60,10 +60,10 @@ internal static class TabConfig
         .Widget(() =>
         {
             ImGui.Text("Button to hold to temporarily disable plugin when active:".Loc());
-            ImGui.SetNextItemWidth(200f);
+            ImGui.SetNextItemWidth(200f.Scale());
             ImGuiEx.EnumCombo("##HoldDisable", ref C.TempDisableButton);
             ImGui.Text("Button to hold to temporarily enable plugin when inactive:".Loc());
-            ImGui.SetNextItemWidth(200f);
+            ImGui.SetNextItemWidth(200f.Scale());
             ImGuiEx.EnumCombo("##HoldEnable", ref C.TempEnableButton);
         })
 
@@ -85,7 +85,7 @@ internal static class TabConfig
             if (C.MainConfig.EnableRequestFill)
             {
                 ImGui.Indent();
-                ImGui.SetNextItemWidth(200f);
+                ImGui.SetNextItemWidth(200f.Scale());
                 if (ImGui.BeginCombo("##RequestFillQuality", C.MainConfig.RequestFillQualityPreference.ToString()))
                 {
                     if (ImGui.Selectable("NQ", C.MainConfig.RequestFillQualityPreference == RequestFillQualityPreference.NQ))
@@ -118,7 +118,7 @@ internal static class TabConfig
             ImGui.Checkbox("Enable overlay when plugin is enabled".Loc(), ref C.EnableOverlay);
             if (C.EnableOverlay)
             {
-                ImGui.SetNextItemWidth(100f);
+                ImGui.SetNextItemWidth(100f.Scale());
                 ImGui.DragFloat2("Overlay offset".Loc(), ref C.OverlayOffset);
             }
         })
@@ -144,7 +144,7 @@ internal static class TabConfig
             ImGui.Checkbox("Enabled##autointeract".Loc(), ref C.Navmesh);
             ImGuiEx.PluginAvailabilityIndicator([new("vnavmesh")]);
             ImGui.Checkbox("Auto-interact upon arrival".Loc(), ref C.NavmeshAutoInteract);
-            ImGui.SetNextItemWidth(200f);
+            ImGui.SetNextItemWidth(200f.Scale());
             var current = C.Mount == -1 ? "Use no mount".Loc() : (C.Mount == 0 ? "Mount roulette".Loc() : $"{Utils.GetMountName(C.Mount)}");
             if (ImGui.BeginCombo($"##mount", current))
             {
