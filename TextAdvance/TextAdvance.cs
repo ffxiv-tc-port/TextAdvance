@@ -294,6 +294,12 @@ public unsafe class TextAdvance : IDalamudPlugin
                 || Svc.Condition[ConditionFlag.WatchingCutscene78];
             // 不綁主開關；Locked 與按住暫時停用鍵在裡面判。
             ExecBarterStackMerge.Tick();
+            // Request 收掉的重置不受下面的閘門影響，暫停或停用期間收掉的窗也會歸零。
+            if (!TryGetAddonByName<AtkUnitBase>("Request", out var request) || !IsAddonReady(request))
+            {
+                ExecRequestFill.ResetWindow();
+                ExecRequestComplete.ResetWindow();
+            }
             if (!this.Locked)
             {
                 if (!this.IsDisableButtonHeld() || !this.IsEnabled())

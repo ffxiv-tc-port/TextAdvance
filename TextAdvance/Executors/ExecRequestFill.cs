@@ -17,39 +17,54 @@ internal static unsafe class ExecRequestFill
 
     private static TaskManager TaskManager => P.TaskManager;
     public static bool DontFillThisWindow = false;
+    private static bool GateStopLogged = false;
+
+    /// <summary>Request 不在時由 <c>TextAdvance.Tick</c> 每幀無條件呼叫（不受鎖、主開關、停用鍵影響）：重置這扇窗的狀態並清掉填格佇列。</summary>
+    internal static void ResetWindow()
+    {
+        DontFillThisWindow = false;
+        active = false;
+        GateStopLogged = false;
+        SlotsFilled.Clear();
+        TaskManager.Abort();
+    }
+
     internal static void Tick()
     {
-        if (TryGetAddonByName<AddonRequest>("Request", out var addon) && IsAddonReady((AtkUnitBase*)addon))
+        if (!TryGetAddonByName<AddonRequest>("Request", out var addon) || !IsAddonReady((AtkUnitBase*)addon)) return;
+        if (DontFillThisWindow) return;
+        if (SlotsFilled.Contains(addon->EntryCount))
         {
-            if (DontFillThisWindow) return;
-            for (var i = 1; i <= addon->EntryCount; i++)
-            {
-                active = true;
-                if (SlotsFilled.Contains(addon->EntryCount))
-                {
-                    P.TaskManager.Abort();
-                    return;
-                }
-                if (SlotsFilled.Contains(i)) return;
-                var val = i;
-                TaskManager.Enqueue(() => TryClickItem(addon, val));
-            }
-        }
-        else
-        {
-            DontFillThisWindow = false;
-            active = false;
-            SlotsFilled.Clear();
             TaskManager.Abort();
+            return;
+        }
+        // 已有一批在跑就不再排：佇列一個 tick 只跑一個任務，每幀整批重排只會堆出重複任務。
+        if (TaskManager.IsBusy) return;
+        for (var i = 1; i <= addon->EntryCount; i++)
+        {
+            active = true;
+            if (SlotsFilled.Contains(i)) continue;
+            var val = i;
+            TaskManager.Enqueue(() => TryClickItem(addon, val));
         }
     }
 
     private static bool? TryClickItem(AddonRequest* addon, int i)
     {
+        // Tick 的閘門只擋得住排入，擋不住已排入的任務：點擊當下重判，不過就回 null 清掉整條佇列。
+        if (P.Locked || P.IsDisableButtonHeld() || !P.IsEnabled() || !C.GetEnableRequestFill())
+        {
+            if (!GateStopLogged)
+            {
+                GateStopLogged = true;
+                PluginLog.Information("[TextAdvance] 填交納格：已暫停、停用或按住暫時停用鍵，清掉已排入的填格任務");
+            }
+            return null;
+        }
         if (SlotsFilled.Contains(i)) return true;
 
         // 🔴 addon 是 Tick 那一幀捕獲、被 TaskManager 跨 tick 使用的原生指標。任務真正執行時先重查,絕不對捕獲的舊指標解參:
-        //    Request 不在(或還沒 ready)→ 這一輪不碰、回 false(Request 消失時 Tick 的 else 分支同一幀已 Abort 整條佇列;
+        //    Request 不在(或還沒 ready)→ 這一輪不碰、回 false(Request 消失時 ResetWindow 同一幀已 Abort 整條佇列;
         //    TextAdvance.Tick 先於 TaskManager 訂閱 Framework.Update,所以先被叫到);
         //    在但位址不同(舊窗已換成新窗)→ 這個任務已過期,回 true 讓佇列往下排空,Tick 會用新位址重新排。
         if (!TryGetAddonByName<AddonRequest>("Request", out var live) || !IsAddonReady((AtkUnitBase*)live)) return false;

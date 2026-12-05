@@ -8,6 +8,10 @@ namespace TextAdvance.Executors;
 internal static unsafe class ExecRequestComplete
 {
     private static long RequestAllow = 0;
+
+    /// <summary>Request 不在時由 <c>TextAdvance.Tick</c> 每幀無條件呼叫：下一扇 Request 重新從「開窗後等 4 幀」算起。</summary>
+    internal static void ResetWindow() => RequestAllow = 0;
+
     internal static void Tick()
     {
         if (TryGetAddonByName<AtkUnitBase>("Request", out var addon) && IsAddonReady(addon))
@@ -33,10 +37,6 @@ internal static unsafe class ExecRequestComplete
                     m.HandOver();
                 }
             }
-        }
-        else
-        {
-            RequestAllow = 0;
         }
     }
 }
