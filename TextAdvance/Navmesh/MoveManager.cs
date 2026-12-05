@@ -139,6 +139,7 @@ public unsafe class MoveManager
             Utils.GetEligibleMapMarkerLocationsAsync(Callback);
             void Callback(List<Vector3> markers)
             {
+                if (!Player.Available) return;
                 if (markers.Count > 0)
                 {
                     var marker = markers.OrderBy(x => Vector3.Distance(x, Player.Object.Position)).First();

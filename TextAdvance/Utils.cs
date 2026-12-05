@@ -84,7 +84,10 @@ public static unsafe class Utils
                     try
                     {
                         PluginLog.Debug($"Trying to pathfind");
-                        var result = P.NavmeshManager.Pathfind(playerPos, marker.Position, false).Result;
+                        if (P == null) return;
+                        // 有上限地等：整段超過 3 秒本來就會被丟掉，不讓背景執行緒無限期卡在一筆尋路上。
+                        var pathfind = P.NavmeshManager.Pathfind(playerPos, marker.Position, false);
+                        var result = pathfind != null && pathfind.Wait(3000) ? pathfind.Result : null;
                         if (result != null && result.Count > 0)
                         {
                             PluginLog.Debug($"Direct path found");
@@ -104,6 +107,7 @@ public static unsafe class Utils
 
                     void FindIngoringHeight()
                     {
+                        if (P == null) return;
                         var alt = P.NavmeshManager.PointOnFloor(new(marker.Position.X, 1024, marker.Position.Z), false, 5);
                         PluginLog.Debug($"Trying point on floor: result = {alt}");
                         alt ??= P.NavmeshManager.NearestPoint(marker.Position, 5, 5);
@@ -121,7 +125,12 @@ public static unsafe class Utils
             }
             else
             {
-                Svc.Framework.RunOnFrameworkThread(() => callback(ret));
+                // 插件卸載後或遊戲關閉中（RunOnFrameworkThread 會就地在這條執行緒上跑）不回呼。
+                Svc.Framework.RunOnFrameworkThread(() =>
+                {
+                    if (P == null || Svc.Framework.IsFrameworkUnloading) return;
+                    callback(ret);
+                });
             }
         });
     }
