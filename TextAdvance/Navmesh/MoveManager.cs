@@ -52,6 +52,12 @@ public unsafe class MoveManager
             DuoLog.Warning($"Flag is in different zone than current");
             return;
         }
+        // 網格沒好時下面的查詢全回 null，會白打滿 8,000 次 IPC 才失敗；先問一次。
+        if (!P.NavmeshManager.IsReady())
+        {
+            DuoLog.Error("Cannot move to the flag: vnavmesh is not loaded or its navmesh is not ready yet.".Loc());
+            return;
+        }
         var m = agentMap->FlagMapMarkers[0];
         var pos = P.NavmeshManager.PointOnFloor(new(m.XFloat, 1024, m.YFloat), false, 5);
         var iterations = 0;
@@ -79,6 +85,11 @@ public unsafe class MoveManager
 
     public void MoveTo2DPoint(MoveData data, float distance)
     {
+        if (!P.NavmeshManager.IsReady())
+        {
+            DuoLog.Error("Cannot move to the requested point: vnavmesh is not loaded or its navmesh is not ready yet.".Loc());
+            return;
+        }
         var pos = P.NavmeshManager.PointOnFloor(new(data.Position.X, 1024, data.Position.Z), false, 5);
         var iterations = 0;
         if (pos == null)
