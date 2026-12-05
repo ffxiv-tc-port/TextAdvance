@@ -1,5 +1,6 @@
 ﻿using ECommons.Automation;
 using ECommons.Automation.LegacyTaskManager;
+using ECommons.ChatMethods;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
@@ -87,40 +88,89 @@ internal static unsafe class ExecRequestFill
         }
         else
         {
-            var contextIconMenu = (AddonContextIconMenu*)contextMenu;
-            var entryCount = contextIconMenu->EntryCount;
-
-            // Determine which option to select based on quality preference
-            var qualityPref = C.GetRequestFillQualityPreference();
-            int selectedIndex = 0; // Default to first option
-
-            if (entryCount > 1 && qualityPref == RequestFillQualityPreference.HQ)
-            {
-                // When both NQ and HQ exist, game lists HQ first (index 0), NQ second (index 1)
-                selectedIndex = 0; // Select HQ
-                PluginLog.Debug($"Slot {i}: {entryCount} qualities, selecting HQ (index {selectedIndex})");
-            }
-            else if (entryCount > 1 && qualityPref == RequestFillQualityPreference.NQ)
-            {
-                selectedIndex = 1; // Select NQ (second option when both available)
-                PluginLog.Debug($"Slot {i}: {entryCount} qualities, selecting NQ (index {selectedIndex})");
-            }
-            else
-            {
-                // Any quality or only one option available - use first
-                selectedIndex = 0;
-                PluginLog.Debug($"Slot {i}: Using first available option (index {selectedIndex})");
-            }
-
-            // Fire callback to select item from context menu.
             // 🔴 選件即關 ContextIconMenu:同一扇(位址)只送一次。上一格選完、選單關閉中的那幾幀 IsVisible 仍真,
             //    下一格的任務(同一批 Enqueue 的)會走到這裡 —— 被擋回 false(不是 null:null 會清掉整條佇列),
             //    也不把這格記成已填;等選單真的收掉(常駐窗:連續隱藏;其餘:位址消失/PreFinalize)後再對 Request 重新開一次選單。
             if (!AddonPressGuard.TryPressOnce("ContextIconMenu", (nint)contextMenu, "ContextIconMenu.Select")) return false;
+
+            var contextIconMenu = (AddonContextIconMenu*)contextMenu;
+            var entryCount = contextIconMenu->EntryCount;
+
+            // 選單一疊一項，不能用位置猜 HQ／NQ：讀每一項指向的背包格再選（規則在 RequestFillRules）。
+            var qualityPref = C.GetRequestFillQualityPreference();
+            bool? wantHq = qualityPref switch
+            {
+                RequestFillQualityPreference.HQ => true,
+                RequestFillQualityPreference.NQ => false,
+                _ => null,
+            };
+            var countMatches = MenuEntryCountMatches(contextMenu, entryCount);
+            var picked = RequestFillRules.PickEntry(wantHq, entryCount, k => countMatches ? EntryIsHq(contextMenu, k) : null);
+            if (picked is not { } selectedIndex)
+            {
+                PluginLog.Information($"[TextAdvance] 填充請求第 {i} 格：選單 {entryCount} 項，偏好 {qualityPref}，讀不出各項品質，這扇窗不自動填充");
+                if (!QualityUnreadableNotified)
+                {
+                    QualityUnreadableNotified = true;
+                    ChatPrinter.Orange($"[TextAdvance] {"Automatic request fill could not tell which items are HQ, so it stopped for this window instead of guessing. Please pick the item yourself.".Loc()}");
+                }
+                DontFillThisWindow = true;
+                return null;
+            }
+            PluginLog.Information($"[TextAdvance] 填充請求第 {i} 格：選單 {entryCount} 項，偏好 {qualityPref}，選第 {selectedIndex} 項（{DescribeEntry(contextMenu, selectedIndex)}）");
             Callback.Fire(contextMenu, false, 0, selectedIndex, 1021003, 0, 0);
             SlotsFilled.Add(i);
             return true;
         }
+    }
+
+    // ContextIconMenu（任務需求的道具選單）AtkValue：[4] 項數；第 k 項 [12+8k]＝(背包種類<<16)|格。
+    // 與 ICE HandInMenu 同一份版面知識（台服 7.3 離線讀執行檔）；改版時兩邊一起改。
+    private const int IdxMenuCount = 4;
+    private const int IdxFirstPacked = 12;
+    private const int MenuEntryStride = 8;
+    private static bool QualityUnreadableNotified;
+
+    private static bool TryReadMenuUInt(AtkUnitBase* menu, int index, out uint value)
+    {
+        value = 0;
+        if (menu->AtkValues == null || index < 0 || index >= menu->AtkValuesCount) return false;
+        var v = menu->AtkValues[index];
+        if (v.Type != FFXIVClientStructs.FFXIV.Component.GUI.ValueType.UInt && v.Type != FFXIVClientStructs.FFXIV.Component.GUI.ValueType.Int) return false;
+        value = v.UInt;
+        return true;
+    }
+
+    private static bool MenuEntryCountMatches(AtkUnitBase* menu, int entryCount)
+        => TryReadMenuUInt(menu, IdxMenuCount, out var n) && n == entryCount;
+
+    private static InventoryItem* EntryItem(AtkUnitBase* menu, int k)
+    {
+        if (!TryReadMenuUInt(menu, IdxFirstPacked + k * MenuEntryStride, out var packed)) return null;
+        var (container, slot) = RequestFillRules.Unpack(packed);
+        if (!RequestFillRules.IsReadableContainer(container)) return null;
+        // CS 沒解到時直接呼叫會擲；當成讀不到，不讓「不指定品質」的既有路徑跟著壞。
+        if (InventoryManager.MemberFunctionPointers.GetInventoryContainer == null) return null;
+        var inv = InventoryManager.Instance();
+        if (inv == null) return null;
+        var c = inv->GetInventoryContainer((InventoryType)container);
+        if (c == null || !c->IsLoaded || c->Items == null || slot >= c->Size) return null;
+        var item = &c->Items[slot];
+        return item->ItemId == 0 ? null : item;
+    }
+
+    private static bool? EntryIsHq(AtkUnitBase* menu, int k)
+    {
+        var item = EntryItem(menu, k);
+        return item == null ? null : (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
+    }
+
+    private static string DescribeEntry(AtkUnitBase* menu, int k)
+    {
+        if (!TryReadMenuUInt(menu, IdxFirstPacked + k * MenuEntryStride, out var packed)) return "讀不到格號";
+        var (container, slot) = RequestFillRules.Unpack(packed);
+        var hq = EntryIsHq(menu, k);
+        return $"{(InventoryType)container}#{slot}，HQ={(hq == null ? "?" : hq.Value ? "是" : "否")}";
     }
 
     internal static List<uint> GetRequestedItemList()
