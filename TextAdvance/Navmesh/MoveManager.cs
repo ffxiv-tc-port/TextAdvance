@@ -291,17 +291,12 @@ public unsafe class MoveManager
     public bool? WaitUntilArrival(MoveData data, float distance)
     {
         if (!Player.Available) return null;
-        if (!P.NavmeshManager.IsRunning())
+        var running = P.NavmeshManager.IsRunning();
+        var phase = ArrivalStuckRules.Classify(running, !running && P.NavmeshManager.PathfindInProgress());
+        if (ArrivalStuckRules.RefreshProgress(phase, Vector3.Distance(this.LastPosition, Player.Position) > ArrivalStuckRules.MovedThreshold))
         {
             this.LastPositionUpdate = Environment.TickCount64;
-        }
-        else
-        {
-            if (Vector3.Distance(this.LastPosition, Player.Position) > 0.5f)
-            {
-                this.LastPositionUpdate = Environment.TickCount64;
-                this.LastPosition = Player.Position;
-            }
+            if (phase != ArrivalStuckRules.Phase.Computing) this.LastPosition = Player.Position;
         }
         if (data.Mount != false && C.Mount != -1 && Vector3.Distance(data.Position, Player.Object.Position) > 20f && !Svc.Condition[ConditionFlag.Mounted] && ActionManager.Instance()->GetActionStatus(ActionType.GeneralAction, 9) == 0)
         {
@@ -341,14 +336,27 @@ public unsafe class MoveManager
             }
         }
         var pos = data.Position;
-        if (Environment.TickCount64 - this.LastPositionUpdate > 500 && EzThrottler.Throttle("RequeueMoveTo", 1000))
+        // 已在範圍內時 MoveToPosition 不會送路，重排沒有意義；這一幀底下就會回 true。
+        var cnt = 0;
+        var verdict = Vector3.Distance(Player.Object.Position, pos) <= distance
+            ? ArrivalStuckRules.Verdict.Wait
+            : ArrivalStuckRules.Decide(phase, Environment.TickCount64, this.LastPositionUpdate, this.Unstucks, out cnt);
+        if (verdict != ArrivalStuckRules.Verdict.Wait && EzThrottler.Throttle("RequeueMoveTo", 1000))
         {
-            var cnt = this.Unstucks.Count(x => Environment.TickCount64 - x < 10000);
-            if (cnt < 5)
+            var idle = phase == ArrivalStuckRules.Phase.Idle;
+            if (verdict == ArrivalStuckRules.Verdict.Requeue)
             {
-                this.Log($"Stuck, rebuilding path ({cnt + 1}/5)");
+                if (idle) PluginLog.Information($"[TextAdvance] 導航：vnavmesh 沒有在走也沒有在算路，重送路徑（{cnt + 1}/{ArrivalStuckRules.MaxRetries}）");
+                else this.Log($"Stuck, rebuilding path ({cnt + 1}/{ArrivalStuckRules.MaxRetries})");
                 this.MoveToPosition(data, distance);
                 this.Unstucks.PushFront(Environment.TickCount64);
+            }
+            else if (idle)
+            {
+                // 沒有路徑在跑，不呼叫 Stop（那會停到別人剛送的路徑）。
+                PluginLog.Information($"[TextAdvance] 導航：重送 {cnt} 次後 vnavmesh 仍沒有在走也沒有在算路，放棄這次移動");
+                ChatPrinter.Orange($"[TextAdvance] {"Navigation never started moving after ?? attempts (vnavmesh is neither following a path nor calculating one); this move was cancelled. Please move there yourself.".Loc(cnt)}");
+                return null;
             }
             else
             {
