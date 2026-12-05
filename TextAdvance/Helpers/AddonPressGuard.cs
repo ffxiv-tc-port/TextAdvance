@@ -307,6 +307,10 @@ internal static class AddonPressGuard
     /// </summary>
     internal static void Watch(string addonName) => EnsureWatching(addonName);
 
+    /// <summary>這個窗名（不帶參數的 key）底下還有沒解除的按壓記號。只讀，不改任何狀態。</summary>
+    internal static bool HasPendingPress(string addonName)
+        => Slots.TryGetValue(addonName, out var slot) && slot.Pressed.Count > 0;
+
     /// <summary>
     /// 每幀從 <c>TextAdvance.Tick</c> 最前面無條件呼叫:被記下的位址已經從該窗名的清單裡消失時解除封鎖。
     /// </summary>

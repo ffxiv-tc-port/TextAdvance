@@ -75,6 +75,9 @@ internal static unsafe class ExecRequestFill
 
         if (contextMenu is null || !contextMenu->IsVisible)
         {
+            // 上一格選完的選單記號還沒解除（常駐窗要連續隱藏 20 幀）就開下一格，選單會在記號還在時重新出現、
+            // 被守衛擋到 60 幀逃生口；先等記號解除再開。
+            if (AddonPressGuard.HasPendingPress("ContextIconMenu")) return false;
             var slot = i - 1;
 
             // 刻意的重試迴圈(每 tick 重送直到 ContextIconMenu 出現)也要罩:同一扇 Request(位址)的同一格
