@@ -239,11 +239,7 @@ public class IPCProvider
     [EzIPC]
     public void Stop()
     {
-        RunOnFramework(nameof(Stop), () =>
-        {
-            S.EntityOverlay.TaskManager.Abort();
-            if (C.Navmesh) P.NavmeshManager.Stop();
-        });
+        RunOnFramework(nameof(Stop), () => S.MoveManager.StopOwnMove());
     }
     /// <summary>
     /// 「TextAdvance 的移動/互動佇列現在正在跑」的唯讀狀態。Questionable、AutoDuty 這類

@@ -154,6 +154,17 @@ public unsafe class MoveManager
     /// <summary>自己的移動一律排在 EntityOverlay.TaskManager 裡：佇列忙＝目前的 vnavmesh 路徑是自己發起的。只能在框架執行緒呼叫。</summary>
     internal bool OwnsPath() => S.EntityOverlay.TaskManager.IsBusy;
 
+    /// <summary>
+    /// 停止入口（<c>/at mtqstop</c>、進度條右鍵、IPC <c>Stop</c>）共用：清佇列前先記下路徑是不是自己的，是才停 vnavmesh。
+    /// 刻意不看 <c>C.Navmesh</c>：移動入口也不看它，看了會讓沒勾導航時送出的路徑停不下來。只能在框架執行緒呼叫。
+    /// </summary>
+    internal void StopOwnMove()
+    {
+        var owns = this.OwnsPath();
+        S.EntityOverlay.TaskManager.Abort();
+        if (owns) P.NavmeshManager.Stop();
+    }
+
     public void EnqueueMoveAndInteract(MoveData data, float distance)
     {
         this.SpecialAdjust(data);

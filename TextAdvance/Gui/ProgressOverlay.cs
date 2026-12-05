@@ -23,8 +23,7 @@ public class ProgressOverlay : EzOverlayWindow
             ImGui.SetTooltip("Right click to stop all tasks".Loc());
             if (ImGui.IsMouseClicked(ImGuiMouseButton.Right))
             {
-                S.EntityOverlay.TaskManager.Abort();
-                if (C.Navmesh) P.NavmeshManager.Stop();
+                S.MoveManager.StopOwnMove();
             }
         }
         var percent = 1f - (float)S.EntityOverlay.TaskManager.NumQueuedTasks / (float)S.EntityOverlay.TaskManager.MaxTasks;

@@ -212,8 +212,7 @@ public unsafe class TextAdvance : IDalamudPlugin
         }
         else if (arguments.EqualsIgnoreCaseAny("mtqstop"))
         {
-            S.EntityOverlay.TaskManager.Abort();
-            if (C.Navmesh) P.NavmeshManager.Stop();
+            S.MoveManager.StopOwnMove();
         }
         else if (arguments.EqualsIgnoreCase("desc"))
         {
