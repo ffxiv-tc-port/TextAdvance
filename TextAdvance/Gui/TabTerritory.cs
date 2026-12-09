@@ -10,7 +10,7 @@ internal static class TabTerritory
     internal static void Draw()
     {
         ImGui.Checkbox("Global enable overrides local settings".Loc(), ref C.GlobalOverridesLocal);
-        ImGuiEx.TextWrapped(("If this checkbox is checked, when enabling plugin with /at command per area settings will become irrelevant " +
+        ImGuiComponents.HelpMarker(("If this checkbox is checked, when enabling plugin with /at command per area settings will become irrelevant " +
             "and global settings will be used.\nOtherwise per area settings will always be used, regardless of plugin's global state.").Loc());
         ImGuiEx.Text("Current plugin state: globally ".Loc());
         ImGui.SameLine(0, 0);
