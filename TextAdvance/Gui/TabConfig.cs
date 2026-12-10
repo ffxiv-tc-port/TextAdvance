@@ -56,7 +56,7 @@ internal static class TabConfig
             ImGuiEx.HelpMarker("Lowering this radius may cause issues".Loc(), ImGuiColors.DalamudOrange, FontAwesomeIcon.ExclamationTriangle.ToIconString());
         })
 
-        .Section("Keybinds".Loc())
+        .Section("Keybinds".Loc(), null, true)
         .Widget(() =>
         {
             ImGui.Text("Button to hold to temporarily disable plugin when active:".Loc());
@@ -112,7 +112,7 @@ internal static class TabConfig
             ImGuiComponents.HelpMarker("When a quest objective asks you to use a key item, automatically uses the appropriate key item on the quest target. Intended for doing quests manually; quest automation plugins like Questionable use items by themselves and do not need this.".Loc());
         })
 
-        .Section("Overlay".Loc())
+        .Section("Overlay".Loc(), null, true)
         .Widget(() =>
         {
             ImGui.Checkbox("Enable overlay when plugin is enabled".Loc(), ref C.EnableOverlay);
@@ -123,7 +123,7 @@ internal static class TabConfig
             }
         })
 
-        .Section("Notifications".Loc())
+        .Section("Notifications".Loc(), null, true)
         .Widget(() =>
         {
             ImGui.Checkbox("Disable manual plugin state change notification".Loc(), ref C.NotifyDisableManualState);
@@ -131,7 +131,7 @@ internal static class TabConfig
             ImGui.Checkbox("Disable reward pick chat notification".Loc(), ref C.PickRewardSilent);
         })
 
-        .Section("Reward picking order".Loc())
+        .Section("Reward picking order".Loc(), null, true)
         .Widget(() =>
         {
             ImGuiEx.TextWrapped("Please note: precision is not guaranteed. ".Loc());
