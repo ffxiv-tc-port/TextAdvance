@@ -4,6 +4,9 @@ namespace TextAdvance.Gui;
 
 internal class Overlay : Window
 {
+    // 順序與 on[] 對應；代號不翻譯，設定頁勾選框標籤帶同樣代號。
+    private static readonly string[] OverlayCodes = ["QA", "QC", "RP", "CS", "CC", "RH", "RF", "TS", "IN", "KI"];
+
     public Overlay() : base("TextAdvance overlay",
         ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoFocusOnAppearing
         | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.AlwaysUseWindowPadding | ImGuiWindowFlags.AlwaysAutoResize)
@@ -29,7 +32,6 @@ internal class Overlay : Window
     public override void Draw()
     {
         var blocked = P.BlockList.Count != 0;
-        List<string> l = [];
         var col = blocked ? ImGuiColors.DalamudRed : ImGuiColors.DalamudOrange;
         if (S.IPCProvider.IsInExternalControl() && !blocked)
         {
@@ -43,47 +45,44 @@ internal class Overlay : Window
         ImGui.SameLine(0, 0);
         if (!blocked || Environment.TickCount64 % 2000 > 1000)
         {
-            ImGuiEx.Text(C.GetEnableQuestAccept() ? col : ImGuiColors.DalamudGrey2, "QA");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableQuestComplete() ? col : ImGuiColors.DalamudGrey2, "QC");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableRewardPick() ? col : ImGuiColors.DalamudGrey2, "RP");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableCutsceneEsc() ? col : ImGuiColors.DalamudGrey2, "CS");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableCutsceneSkipConfirm() ? col : ImGuiColors.DalamudGrey2, "CC");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableRequestHandin() ? col : ImGuiColors.DalamudGrey2, "RH");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableRequestFill() ? col : ImGuiColors.DalamudGrey2, "RF");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableTalkSkip() ? col : ImGuiColors.DalamudGrey2, "TS");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableAutoInteract() ? col : ImGuiColors.DalamudGrey2, "IN");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableUseEventItem() ? col : ImGuiColors.DalamudGrey2, "KI");
-            /*ImGui.SameLine(0, 0);
-            ImGuiEx.Text(ImGuiColors.DalamudGrey, " | ");
-            ImGui.SameLine(0, 0);
-            ImGuiEx.Text(C.GetEnableAutoSnipe() ? col : ImGuiColors.DalamudGrey2, "SN");*/
+            Span<bool> on = stackalloc bool[OverlayCodes.Length];
+            on[0] = C.GetEnableQuestAccept();
+            on[1] = C.GetEnableQuestComplete();
+            on[2] = C.GetEnableRewardPick();
+            on[3] = C.GetEnableCutsceneEsc();
+            on[4] = C.GetEnableCutsceneSkipConfirm();
+            on[5] = C.GetEnableRequestHandin();
+            on[6] = C.GetEnableRequestFill();
+            on[7] = C.GetEnableTalkSkip();
+            on[8] = C.GetEnableAutoInteract();
+            on[9] = C.GetEnableUseEventItem();
+            var onCount = 0;
+            foreach (var b in on)
+            {
+                if (b) onCount++;
+            }
+            if (onCount == on.Length)
+            {
+                ImGuiEx.Text(col, "All on".Loc());
+            }
+            else if (onCount == 0)
+            {
+                ImGuiEx.Text(ImGuiColors.DalamudGrey2, "All off".Loc());
+            }
+            else
+            {
+                // 只列例外：關掉的不比開著的多就列關掉的（灰），否則列開著的（狀態色）。每段各畫一次，不組字串。
+                var listOff = on.Length - onCount <= onCount;
+                var tagCol = listOff ? ImGuiColors.DalamudGrey2 : col;
+                ImGuiEx.Text(tagCol, listOff ? "Off:".Loc() : "Only on:".Loc());
+                var gap = ImGui.GetFontSize() / 4;
+                for (var i = 0; i < on.Length; i++)
+                {
+                    if (on[i] == listOff) continue;
+                    ImGui.SameLine(0, gap);
+                    ImGuiEx.Text(tagCol, OverlayCodes[i]);
+                }
+            }
         }
         else
         {
