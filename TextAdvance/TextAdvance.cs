@@ -2,6 +2,7 @@
 using Dalamud.Game.Gui.Toast;
 using ECommons.Automation;
 using ECommons.Automation.LegacyTaskManager;
+using ECommons.ChatMethods;
 using ECommons.Configuration;
 using ECommons.Events;
 using ECommons.EzEventManager;
@@ -12,6 +13,7 @@ using ECommons.SplatoonAPI;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using TextAdvance.Executors;
+using TextAdvance.Helpers;
 using TextAdvance.Navmesh;
 using TextAdvance.Services;
 
@@ -24,6 +26,24 @@ public unsafe class TextAdvance : IDalamudPlugin
     internal bool InCutscene = false;
     internal bool WasInCutscene = false;
     internal bool Enabled = false;
+    /// <summary>
+    /// <c>IsEnabled(pure: true)</c> 的每幀快照,由 <see cref="Tick"/>(framework 執行緒)寫入,
+    /// 供 IPC 端點 <c>IsEnabled</c> 在<b>呼叫端的執行緒</b>上讀取。
+    /// <br/><br/>
+    /// 🔴 存在的理由:<see cref="IsEnabled"/> 會走到 <see cref="IsEnableButtonHeld"/>,那裡讀
+    /// <c>ImGui.GetIO()</c> 與 <c>CSFramework.Instance()-&gt;WindowInactive</c>,兩者都不能從
+    /// 別的執行緒碰。<c>volatile</c> 保證讀到的是最近一次寫入的值(bool 的讀寫本身就是原子的),不需要鎖。
+    /// </summary>
+    internal volatile bool IsEnabledPureSnapshot = false;
+    /// <summary>
+    /// IPC 端點 <c>TextAdvance.IsBusy</c> 的每幀快照,由 <see cref="Tick"/>(framework 執行緒)寫入,
+    /// 供該端點在<b>呼叫端的執行緒</b>上讀取。
+    /// <br/><br/>
+    /// 🔴 存在的理由:<c>S.EntityOverlay.TaskManager.IsBusy</c> 問的是 ECommons
+    /// <c>TaskManager</c> 的兩個裸 <c>List&lt;T&gt;</c>,framework 執行緒每幀在增刪它們。
+    /// <c>volatile</c> 只是保證讀到的是最近一次寫入的值(bool 的讀寫本身就是原子的),不需要鎖。
+    /// </summary>
+    internal volatile bool IsBusySnapshot = false;
     private bool CanPressEsc = false;
     //static string[] HandOverStr = { "Hand Over" };
     private Config Config;
@@ -36,7 +56,6 @@ public unsafe class TextAdvance : IDalamudPlugin
     internal TaskManager TaskManager;
     internal SplatoonHandler SplatoonHandler;
     public NavmeshManager NavmeshManager;
-    public Queue<Element> QueuedSplatoonElements = [];
 
     public string Name => "TextAdvance";
 
@@ -45,14 +64,36 @@ public unsafe class TextAdvance : IDalamudPlugin
         Svc.Commands.RemoveHandler("/at");
         Safe(ExecSkipTalk.Shutdown);
         Safe(ExecPickReward.Shutdown);
+        Safe(ExecUseEventItem.Shutdown);
+        Safe(AddonPressGuard.ForceTeardown);
+        Safe(EzIpcFailureLog.Disable);
+        Safe(this.StopOwnMoveOnUnload);
         ECommonsMain.Dispose();
         P = null;
+    }
+
+    // 卸載時只停自己的移動（UNLOAD-OWNMOVE）：佇列忙＝路徑是自己送的（MoveManager.OwnsPath 的契約），
+    // 佇列空就不碰 vnavmesh、不停別人的路徑。必須在 ECommonsMain.Dispose 收掉 EzIPC 之前。
+    private void StopOwnMoveOnUnload()
+    {
+        if (this.NavmeshManager == null || S.EntityOverlay?.TaskManager == null || S.MoveManager == null) return;
+        if (!S.MoveManager.OwnsPath()) return;
+        S.EntityOverlay.TaskManager.Abort();
+        this.NavmeshManager.Stop();
+        PluginLog.Information("[TextAdvance] 卸載時自己的移動還在進行，已停下自己送出的 vnavmesh 路徑");
     }
 
     public TextAdvance(IDalamudPluginInterface pluginInterface)
     {
         P = this;
         ECommonsMain.Init(pluginInterface, this, Module.SplatoonAPI);
+        // 讓「呼叫了對方沒有的 IPC 方法」不再完全靜默。
+        // ⚠️ 必須走 Svc.Log（EzIpcFailureLog）：InternalLog 只進 ECommons 的 1000 筆環形緩衝區，
+        //    不會進記錄檔，只有開 ECommons 的除錯分頁才看得到。
+        EzIpcFailureLog.Enable();
+        Localization.Init(pluginInterface.UiLanguage is "tw" or "zh" or "zh-Hant" or "zh-Hans"
+            ? "ChineseTraditional"
+            : "English");
         new TickScheduler(delegate
         {
             EzConfig.Migrate<Config>();
@@ -64,15 +105,17 @@ public unsafe class TextAdvance : IDalamudPlugin
             Svc.Commands.AddHandler("/at", new CommandInfo(this.HandleCommand)
             {
                 ShowInHelp = true,
+                // 原始字串不處理跳脫序列:第一行結尾要用真正的換行,寫字面的反斜線 n 會原樣印出來。
                 HelpMessage = """
-                toggles TextAdvance plugin.\n/at y|yes|e|enable - turns on TextAdvance.
+                toggles TextAdvance plugin.
+                /at y|yes|e|enable - turns on TextAdvance.
                 /at n|no|d|disable - turns off TextAdvance.
                 /at c|config|s|settings - opens TextAdvance settings.
                 /at g - toggles visual quest target markers
                 /at mtq - move to the first available quest location, if present (requires navmesh integration to be enabled)
                 /at mtqstop - cancel all pending movement tasks
                 /at mtf - move to flag
-                """
+                """.Loc()
             });
             if (Svc.ClientState.IsLoggedIn)
             {
@@ -93,15 +136,10 @@ public unsafe class TextAdvance : IDalamudPlugin
             new EzTerritoryChanged(this.ClientState_TerritoryChanged);
             ExecSkipTalk.Init();
             ExecPickReward.Init();
+            ExecUseEventItem.Init();
             this.NavmeshManager = new();
             SingletonServiceManager.Initialize(typeof(ServiceManager));
-            EzIPC.OnSafeInvocationException += this.EzIPC_OnSafeInvocationException;
         });
-    }
-
-    private void EzIPC_OnSafeInvocationException(Exception obj)
-    {
-        InternalLog.Error($"IPC error: {obj}");
     }
 
     private void ClientState_TerritoryChanged(ushort obj)
@@ -174,11 +212,11 @@ public unsafe class TextAdvance : IDalamudPlugin
         }
         else if (arguments.EqualsIgnoreCaseAny("mtqstop"))
         {
-            S.EntityOverlay.TaskManager.Abort();
-            if (C.Navmesh) P.NavmeshManager.Stop();
+            S.MoveManager.StopOwnMove();
         }
-        else if (arguments.EqualsIgnoreCase("d"))
+        else if (arguments.EqualsIgnoreCase("desc"))
         {
+            // 除錯用（複製目標描述）。刻意不叫 "d"：那是說明文字寫的停用縮寫。
             if (Svc.Targets.Target != null) Copy(new ObjectDescriptor(Svc.Targets.Target, true).AsCtorString());
         }
         else
@@ -212,20 +250,24 @@ public unsafe class TextAdvance : IDalamudPlugin
     {
         try
         {
-            while (QueuedSplatoonElements.TryDequeue(out var element))
-            {
-                if (Splatoon.IsConnected() && element.IsValid())
-                {
-                    Splatoon.DisplayOnce(element);
-                }
-            }
+            // 按壓守衛的輪詢解除點:放最前面、不受任何開關限制(理由見 AddonPressGuard.Tick)。
+            AddonPressGuard.Tick();
+            // 從別的執行緒打進來的 IPC 端點工作,照先進先出在這裡排乾(見 IPCProvider.RunOnFramework)。
+            // 放在 Stage 判斷之前:同一格排進來的 Stop / EnqueueMove* 才會在這一格就生效。
+            IPCProvider.DrainPendingWork();
+            // IPC 端點 IsEnabled 讀的每幀快照。
+            this.IsEnabledPureSnapshot = this.IsEnabled(true);
+            // IPC 端點 IsBusy 讀的每幀快照。放在 DrainPendingWork 之後:同一格排進來的
+            // Stop / EnqueueMove* 已經生效,快照反映的是這一格結束時的佇列狀態。
+            this.IsBusySnapshot = IPCProvider.IsBusyCore();
+            this.SplatoonHandler.DisplayQueued();
             ExecSkipTalk.IsEnabled = false;
             ExecPickReward.IsEnabled = false;
             ExecAutoSnipe.IsEnabled = false;
-            if (this.LoggedIn && Svc.ClientState.LocalPlayer != null)
+            if (this.LoggedIn && Svc.Objects.LocalPlayer != null)
             {
                 this.LoggedIn = false;
-                if (this.Config.AutoEnableNames.Contains(Svc.ClientState.LocalPlayer.Name.ToString() + "@" + Svc.ClientState.LocalPlayer.HomeWorld.ValueNullable?.Name.ToString()))
+                if (this.Config.AutoEnableNames.Contains(Svc.Objects.LocalPlayer.Name.ToString() + "@" + Svc.Objects.LocalPlayer.HomeWorld.ValueNullable?.Name.ToString()))
                 {
                     this.Enabled = true;
                     if (!C.NotifyDisableOnLogin)
@@ -236,6 +278,14 @@ public unsafe class TextAdvance : IDalamudPlugin
             }
             this.InCutscene = Svc.Condition[ConditionFlag.OccupiedInCutSceneEvent]
                 || Svc.Condition[ConditionFlag.WatchingCutscene78];
+            // 不綁主開關；Locked 與按住暫時停用鍵在裡面判。
+            ExecBarterStackMerge.Tick();
+            // Request 收掉的重置不受下面的閘門影響，暫停或停用期間收掉的窗也會歸零。
+            if (!TryGetAddonByName<AtkUnitBase>("Request", out var request) || !IsAddonReady(request))
+            {
+                ExecRequestFill.ResetWindow();
+                ExecRequestComplete.ResetWindow();
+            }
             if (!this.Locked)
             {
                 if (!this.IsDisableButtonHeld() || !this.IsEnabled())
@@ -275,12 +325,34 @@ public unsafe class TextAdvance : IDalamudPlugin
         }
         catch (NullReferenceException e)
         {
-            PluginLog.Debug(e.Message + "" + e.StackTrace);
-            //Svc.Chat.Print(e.Message + "" + e.StackTrace);
+            // 照上游：NullReferenceException 不上聊天欄（登入、轉區途中常見）。
+            this.ReportTickException(e, toChat: false);
         }
         catch (Exception e)
         {
-            Svc.Chat.Print(e.Message + "" + e.StackTrace);
+            this.ReportTickException(e, toChat: true);
+        }
+    }
+
+    private readonly Dictionary<string, long> TickExceptionLoggedAt = [];
+    private readonly HashSet<string> TickExceptionChatted = [];
+
+    /// <summary>
+    /// Tick 的例外每幀都可能重複：同一處（型別＋擲出的方法）10 秒寫一行 Information，聊天欄每處只提示一次。
+    /// 鍵只含型別與方法名，不含訊息，字典大小以程式碼位置為上限。
+    /// </summary>
+    private void ReportTickException(Exception e, bool toChat)
+    {
+        var key = $"{e.GetType().FullName}@{e.TargetSite?.DeclaringType?.FullName}.{e.TargetSite?.Name}";
+        var now = Environment.TickCount64;
+        if (!this.TickExceptionLoggedAt.TryGetValue(key, out var last) || now - last >= 10_000)
+        {
+            this.TickExceptionLoggedAt[key] = now;
+            PluginLog.Information($"[TextAdvance] Tick 擲例外（同一處 10 秒只記一行）：{e}");
+        }
+        if (toChat && this.TickExceptionChatted.Add(key))
+        {
+            ChatPrinter.Orange($"[TextAdvance] {"An error occurred (??); details were written to the log. This error will not be shown in chat again.".Loc(e.GetType().Name)}");
         }
     }
 

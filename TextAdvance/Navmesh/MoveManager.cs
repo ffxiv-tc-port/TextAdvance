@@ -32,17 +32,28 @@ public unsafe class MoveManager
     public void MoveToFlag()
     {
         if (!Player.Available) return;
-        if (AgentMap.Instance()->IsFlagMarkerSet == false)
+
+        // AgentMap.Instance() 是 CS 的 [Agent] 產生器版本,UIModule 尚未建立、代理人尚未配置時合法回 null;
+        // 解參考 null 是攔不到的 AccessViolation。Player.Available 只證明本地玩家物件在,不保證代理人模組已經建好。
+        // 取一次本地指標、判空後在同一次呼叫內重用,不跨幀保存。
+        var agentMap = AgentMap.Instance();
+        if (agentMap == null || agentMap->FlagMarkerCount == 0)
         {
             DuoLog.Warning($"Flag is not set");
             return;
         }
-        if (AgentMap.Instance()->FlagMapMarker.TerritoryId != Svc.ClientState.TerritoryType)
+        if (agentMap->FlagMapMarkers[0].TerritoryId != Svc.ClientState.TerritoryType)
         {
             DuoLog.Warning($"Flag is in different zone than current");
             return;
         }
-        var m = AgentMap.Instance()->FlagMapMarker;
+        // 網格沒好時下面的查詢全回 null，會白打滿 8,000 次 IPC 才失敗；先問一次。
+        if (!P.NavmeshManager.IsReady())
+        {
+            DuoLog.Error("Cannot move to the flag: vnavmesh is not loaded or its navmesh is not ready yet.".Loc());
+            return;
+        }
+        var m = agentMap->FlagMapMarkers[0];
         var pos = P.NavmeshManager.PointOnFloor(new(m.XFloat, 1024, m.YFloat), false, 5);
         var iterations = 0;
         if (pos == null)
@@ -69,6 +80,11 @@ public unsafe class MoveManager
 
     public void MoveTo2DPoint(MoveData data, float distance)
     {
+        if (!P.NavmeshManager.IsReady())
+        {
+            DuoLog.Error("Cannot move to the requested point: vnavmesh is not loaded or its navmesh is not ready yet.".Loc());
+            return;
+        }
         var pos = P.NavmeshManager.PointOnFloor(new(data.Position.X, 1024, data.Position.Z), false, 5);
         var iterations = 0;
         if (pos == null)
@@ -110,14 +126,15 @@ public unsafe class MoveManager
         var obj = this.GetNearestMTQObject();
         if (obj != null)
         {
-            this.EnqueueMoveAndInteract(new(obj.Position, obj.DataId, false), 3f);
-            this.Log($"Precise nav: {obj.Name}/{obj.DataId:X8}");
+            this.EnqueueMoveAndInteract(new(obj.Position, obj.BaseId, false), 3f);
+            this.Log($"Precise nav: {obj.Name}/{obj.BaseId:X8}");
         }
         else
         {
             Utils.GetEligibleMapMarkerLocationsAsync(Callback);
             void Callback(List<Vector3> markers)
             {
+                if (!Player.Available) return;
                 if (markers.Count > 0)
                 {
                     var marker = markers.OrderBy(x => Vector3.Distance(x, Player.Object.Position)).First();
@@ -139,6 +156,20 @@ public unsafe class MoveManager
             if (x.IsMTQ()) return x;
         }
         return null;
+    }
+
+    /// <summary>自己的移動一律排在 EntityOverlay.TaskManager 裡：佇列忙＝目前的 vnavmesh 路徑是自己發起的。只能在框架執行緒呼叫。</summary>
+    internal bool OwnsPath() => S.EntityOverlay.TaskManager.IsBusy;
+
+    /// <summary>
+    /// 停止入口（<c>/at mtqstop</c>、進度條右鍵、IPC <c>Stop</c>）共用：清佇列前先記下路徑是不是自己的，是才停 vnavmesh。
+    /// 刻意不看 <c>C.Navmesh</c>：移動入口也不看它，看了會讓沒勾導航時送出的路徑停不下來。只能在框架執行緒呼叫。
+    /// </summary>
+    internal void StopOwnMove()
+    {
+        var owns = this.OwnsPath();
+        S.EntityOverlay.TaskManager.Abort();
+        if (owns) P.NavmeshManager.Stop();
     }
 
     public void EnqueueMoveAndInteract(MoveData data, float distance)
@@ -166,7 +197,7 @@ public unsafe class MoveManager
                 var obj = data.GetIGameObject();
                 if (obj != null)
                 {
-                    S.EntityOverlay.TaskManager.Insert(() => this.InteractWithDataID(obj.DataId));
+                    S.EntityOverlay.TaskManager.Insert(() => this.InteractWithDataID(obj.BaseId));
                 }
             });
         }
@@ -182,7 +213,14 @@ public unsafe class MoveManager
             }
             else
             {
-                if (Svc.Condition[ConditionFlag.Jumping]) EzThrottler.Throttle("Jump", 500, true);
+                if (Svc.Condition[ConditionFlag.Jumping])
+                {
+                    // 起飛的動作是「跳躍中再按一次跳躍」:Jumping 時只重設節流、不送指令的話,等於把起飛的那一按吃掉。
+                    // GeneralAction #2 台服=「跳躍」,名稱從表讀,不是寫死的字串;
+                    // rethrottle 已把 500ms 窗重設,所以下面那個 Throttle 這幀必為 false,不會連送兩次。
+                    EzThrottler.Throttle("Jump", 500, true);
+                    Chat.Instance.ExecuteCommand($"/generalaction \"{Utils.GetGeneralActionName(2)}\"");
+                }
                 if (EzThrottler.Throttle("Jump"))
                 {
                     Chat.Instance.ExecuteCommand($"/generalaction \"{Utils.GetGeneralActionName(2)}\"");
@@ -211,7 +249,11 @@ public unsafe class MoveManager
         if (ActionManager.Instance()->GetActionStatus(ActionType.GeneralAction, 9) == 0)
         {
             var mount = C.Mount;
-            if (mount == 0 || !PlayerState.Instance()->IsMountUnlocked((uint)mount))
+            // C.Mount 是設定檔回讀的值，可能是負數或表外的 id。IsMountUnlocked 是原生呼叫，
+            // 對表外 id 的行為沒有驗證過（解鎖旗標是位元陣列，越界就是越界讀取），
+            // 所以先用 Mount 表把 id 驗過再送進去：查不到的一律當成「沒解鎖」，
+            // 直接走底下「隨機挑一隻已解鎖的」分支。原生面對的永遠是表內 id。
+            if (mount <= 0 || !Svc.Data.GetExcelSheet<Mount>().TryGetRow((uint)mount, out _) || !PlayerState.Instance()->IsMountUnlocked((uint)mount))
             {
                 var mounts = Svc.Data.GetExcelSheet<Mount>().Where(x => x.Singular != "" && PlayerState.Instance()->IsMountUnlocked(x.RowId));
                 if (mounts.Any())
@@ -256,17 +298,12 @@ public unsafe class MoveManager
     public bool? WaitUntilArrival(MoveData data, float distance)
     {
         if (!Player.Available) return null;
-        if (!P.NavmeshManager.IsRunning())
+        var running = P.NavmeshManager.IsRunning();
+        var phase = ArrivalStuckRules.Classify(running, !running && P.NavmeshManager.PathfindInProgress());
+        if (ArrivalStuckRules.RefreshProgress(phase, Vector3.Distance(this.LastPosition, Player.Position) > ArrivalStuckRules.MovedThreshold))
         {
             this.LastPositionUpdate = Environment.TickCount64;
-        }
-        else
-        {
-            if (Vector3.Distance(this.LastPosition, Player.Position) > 0.5f)
-            {
-                this.LastPositionUpdate = Environment.TickCount64;
-                this.LastPosition = Player.Position;
-            }
+            if (phase != ArrivalStuckRules.Phase.Computing) this.LastPosition = Player.Position;
         }
         if (data.Mount != false && C.Mount != -1 && Vector3.Distance(data.Position, Player.Object.Position) > 20f && !Svc.Condition[ConditionFlag.Mounted] && ActionManager.Instance()->GetActionStatus(ActionType.GeneralAction, 9) == 0)
         {
@@ -281,8 +318,8 @@ public unsafe class MoveManager
                 if (obj != null)
                 {
                     data.Position = obj.Position;
-                    data.DataID = obj.DataId;
-                    this.Log($"Correction to MTQ object: {obj.Name}/{obj.DataId:X8}");
+                    data.DataID = obj.BaseId;
+                    this.Log($"Correction to MTQ object: {obj.Name}/{obj.BaseId:X8}");
                     this.MoveToPosition(data, distance);
                 }
                 else
@@ -291,11 +328,12 @@ public unsafe class MoveManager
                     {
                         foreach (var x in Svc.Objects.OrderBy(z => Vector3.Distance(data.Position, z.Position)))
                         {
-                            if (Vector3.Distance(data.Position, x.Position) < 100f && x.ObjectKind.EqualsAny(ObjectKind.EventNpc | ObjectKind.EventObj) && x.IsTargetable)
+                            // 位元或 EventNpc(3)|EventObj(7)＝EventObj：只認 EventObj 是既有行為，刻意照原式保留、不改成 or。
+                            if (Vector3.Distance(data.Position, x.Position) < 100f && x.ObjectKind == (ObjectKind.EventNpc | ObjectKind.EventObj) && x.IsTargetable)
                             {
                                 data.Position = x.Position;
-                                data.DataID = x.DataId;
-                                this.Log($"Correction to non-MTQ object: {x.Name}/{x.DataId:X8}");
+                                data.DataID = x.BaseId;
+                                this.Log($"Correction to non-MTQ object: {x.Name}/{x.BaseId:X8}");
                                 this.MoveToPosition(data, distance);
                                 break;
                             }
@@ -305,14 +343,27 @@ public unsafe class MoveManager
             }
         }
         var pos = data.Position;
-        if (Environment.TickCount64 - this.LastPositionUpdate > 500 && EzThrottler.Throttle("RequeueMoveTo", 1000))
+        // 已在範圍內時 MoveToPosition 不會送路，重排沒有意義；這一幀底下就會回 true。
+        var cnt = 0;
+        var verdict = Vector3.Distance(Player.Object.Position, pos) <= distance
+            ? ArrivalStuckRules.Verdict.Wait
+            : ArrivalStuckRules.Decide(phase, Environment.TickCount64, this.LastPositionUpdate, this.Unstucks, out cnt);
+        if (verdict != ArrivalStuckRules.Verdict.Wait && EzThrottler.Throttle("RequeueMoveTo", 1000))
         {
-            var cnt = this.Unstucks.Count(x => Environment.TickCount64 - x < 10000);
-            if (cnt < 5)
+            var idle = phase == ArrivalStuckRules.Phase.Idle;
+            if (verdict == ArrivalStuckRules.Verdict.Requeue)
             {
-                this.Log($"Stuck, rebuilding path ({cnt + 1}/5)");
+                if (idle) PluginLog.Information($"[TextAdvance] 導航：vnavmesh 沒有在走也沒有在算路，重送路徑（{cnt + 1}/{ArrivalStuckRules.MaxRetries}）");
+                else this.Log($"Stuck, rebuilding path ({cnt + 1}/{ArrivalStuckRules.MaxRetries})");
                 this.MoveToPosition(data, distance);
                 this.Unstucks.PushFront(Environment.TickCount64);
+            }
+            else if (idle)
+            {
+                // 沒有路徑在跑，不呼叫 Stop（那會停到別人剛送的路徑）。
+                PluginLog.Information($"[TextAdvance] 導航：重送 {cnt} 次後 vnavmesh 仍沒有在走也沒有在算路，放棄這次移動");
+                ChatPrinter.Orange($"[TextAdvance] {"Navigation never started moving after ?? attempts (vnavmesh is neither following a path nor calculating one); this move was cancelled. Please move there yourself.".Loc(cnt)}");
+                return null;
             }
             else
             {
@@ -330,7 +381,7 @@ public unsafe class MoveManager
                     Chat.Instance.ExecuteCommand($"/action \"{Svc.Data.GetExcelSheet<Lumina.Excel.Sheets.Action>().GetRow(3).Name.ExtractText()}\"");
                 }
             }
-            else if (ActionManager.Instance()->GetActionStatus(ActionType.Action, 7557) == 0 && !Player.Object.StatusList.Any(z => z.StatusId.EqualsAny<uint>(1199, 50)))
+            else if (ActionManager.Instance()->GetActionStatus(ActionType.Action, 7557) == 0 && !Player.Object.StatusList.Any(z => z.StatusId is 1199 or 50))
             {
                 if (EzThrottler.Throttle("CastSprintPeloton", 2000))
                 {
@@ -356,7 +407,7 @@ public unsafe class MoveManager
         if (Svc.Targets.Target != null)
         {
             var t = Svc.Targets.Target;
-            if (t.IsTargetable && t.DataId == dataID && Vector3.Distance(Player.Object.Position, t.Position) < 10f && !IsOccupied() && !Player.IsAnimationLocked && Utils.ThrottleAutoInteract())
+            if (t.IsTargetable && t.BaseId == dataID && Vector3.Distance(Player.Object.Position, t.Position) < 10f && !IsOccupied() && !Player.IsAnimationLocked && Utils.ThrottleAutoInteract())
             {
                 TargetSystem.Instance()->InteractWithObject(Svc.Targets.Target.Struct(), false);
                 return true;
@@ -366,7 +417,7 @@ public unsafe class MoveManager
         {
             foreach (var t in Svc.Objects)
             {
-                if (t.IsTargetable && t.DataId == dataID && Vector3.Distance(Player.Object.Position, t.Position) < 10f && !IsOccupied() && EzThrottler.Throttle("SetTarget"))
+                if (t.IsTargetable && t.BaseId == dataID && Vector3.Distance(Player.Object.Position, t.Position) < 10f && !IsOccupied() && EzThrottler.Throttle("SetTarget"))
                 {
                     Svc.Targets.Target = t;
                     return false;

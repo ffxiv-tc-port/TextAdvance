@@ -23,11 +23,24 @@ namespace TextAdvance.Executors
 
         private static void OnJournalResultSetup(AddonEvent type, AddonArgs args)
         {
-            var addon = (AtkUnitBase*)args.Addon;
-            var canvas = ((AtkComponentNode*)addon->UldManager.NodeList[7])->Component;
+            var addon = (AtkUnitBase*)args.Addon.Address;
+
+            // 取不到或型別對不上就這次不挑(維持「不動作」的安全方向)；檢查與理由在 Memory.TryGetRewardCanvas。
+            var canvas = Memory.TryGetRewardCanvas(addon, out var why);
+            if (canvas == null)
+            {
+                PluginLog.Information($"JournalResult: {why}，這次不自動挑選獎勵。");
+                return;
+            }
             PluginLog.Information($"Component: {(nint)canvas:X16}");
             if (IsEnabled)
             {
+                // IsEnabled 是這一幀 Tick 算的；同一幀稍後才加的鎖要在點下去的當下看到。
+                if (P.Locked)
+                {
+                    PluginLog.Information("JournalResult: 其他插件剛暫停 TextAdvance，這次不自動挑選獎勵。");
+                    return;
+                }
                 var r = new ReaderJournalResult(addon);
                 if (r.OptionalRewards.Count > 0)
                 {
@@ -47,7 +60,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's gil sack");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (gil)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(canvas, index);
                                 return;
                             }
                         }
@@ -56,7 +69,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's highest vendor value");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (highest value)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(canvas, index);
                                 return;
                             }
                         }
@@ -65,7 +78,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's coffer");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (coffer)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(canvas, index);
                                 return;
                             }
                         }
@@ -74,7 +87,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's current job item");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (equipable)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(canvas, index);
                                 return;
                             }
                         }
@@ -83,7 +96,7 @@ namespace TextAdvance.Executors
                             {
                                 PluginLog.Information($"Selecting {index} = {r.OptionalRewards[index].Name} because it's high quality gear item");
                                 if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {index + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[index].Name} (HQ gear item)");
-                                S.Memory.PickRewardItemUnsafe((nint)canvas, index);
+                                S.Memory.PickRewardItemUnsafe(canvas, index);
                                 return;
                             }
                         }
@@ -91,7 +104,7 @@ namespace TextAdvance.Executors
                     var rand = Random.Next(r.OptionalRewards.Count);
                     PluginLog.Information($"Selecting random reward: {rand} - {r.OptionalRewards[rand].Name}");
                     if (!C.PickRewardSilent) ChatPrinter.Green($"[TextAdvance] Auto-selected optional reward {rand + 1}/{r.OptionalRewards.Count}: {r.OptionalRewards[rand].Name} (random)");
-                    S.Memory.PickRewardItemUnsafe((nint)canvas, rand);
+                    S.Memory.PickRewardItemUnsafe(canvas, rand);
                     return;
                 }
             }
@@ -110,7 +123,7 @@ namespace TextAdvance.Executors
             if (Player.Job.GetUpgradedJob().EqualsAny(Job.BRD, Job.DNC, Job.MCH)) return Lang.CofferOfAiming;
             if (Player.Job.GetUpgradedJob().EqualsAny(Job.DRG, Job.RPR)) return Lang.CofferOfMaiming;
             if (Player.Job.GetUpgradedJob().EqualsAny(Job.NIN, Job.VPR)) return Lang.CofferOfScouting;
-            if (Player.Object.ClassJob.Value.Role == 2) return Lang.CofferOfSlaying; //other melees
+            if (Player.Object.ClassJob.Value.Role == 2) return Lang.CofferOfStriking; //other melees; armour coffers for melee say "striking"/強襲, never "slaying"
             if (Player.Object.GetRole() == CombatRole.DPS) return Lang.CofferOfCasting; //only casters left
             return null; //doh/dol
         }
@@ -121,7 +134,7 @@ namespace TextAdvance.Executors
             if (Player.Object.GetRole() == CombatRole.Healer) return Lang.CofferOfHealing;
             if (Player.Job.GetUpgradedJob().EqualsAny(Job.BRD, Job.DNC, Job.MCH, Job.NIN, Job.VPR)) return Lang.CofferOfAiming;
             if (Player.Object.ClassJob.Value.Role == 3) return Lang.CofferOfCasting; //phys rangeds are excluded before
-            if (Player.Object.GetRole() == CombatRole.DPS) return Lang.CofferOfStriking; //only non-aiming melee left
+            if (Player.Object.GetRole() == CombatRole.DPS) return Lang.CofferOfSlaying; //only non-aiming melee left; accessory coffers for melee say "slaying"/強攻, never "striking"
             return null; //doh/dol
         }
 
@@ -138,9 +151,9 @@ namespace TextAdvance.Executors
                     index = i;
                     return true;
                 }
-                if (accessoryString != null && data[i].Name.ContainsAny(StringComparison.OrdinalIgnoreCase, gearString))
+                if (accessoryString != null && data[i].Name.ContainsAny(StringComparison.OrdinalIgnoreCase, accessoryString))
                 {
-                    PluginLog.Information($"Accessory string was {gearString.Print()}");
+                    PluginLog.Information($"Accessory string was {accessoryString.Print()}");
                     index = i;
                     return true;
                 }
@@ -153,10 +166,19 @@ namespace TextAdvance.Executors
                     possible.Add(i);
                 }
             }
-            if (possible.Count > 0)
+            // 只有一個裝備箱候選時沒有歧義,直接選它。
+            if (possible.Count == 1)
             {
-                index = possible[Random.Next(possible.Count)];
+                index = possible[0];
                 return true;
+            }
+            // 多個候選但職能字串一個都比不到:刻意不「隨機挑一個裝備箱」(那等於亂選,坦克箱給法師,而且完全靜默),
+            // 放棄本規則並留下可辨識的紀錄,交給後面的規則處理。
+            if (possible.Count > 1)
+            {
+                PluginLog.Information($"Coffer rule: {possible.Count} coffer candidates but none matched the job strings " +
+                    $"(gear: {(gearString == null ? "<null>" : gearString.Print())} / accessory: {(accessoryString == null ? "<null>" : accessoryString.Print())}). " +
+                    $"Refusing to pick at random; falling through to the next reward rule.");
             }
             index = default;
             return false;
